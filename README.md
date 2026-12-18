@@ -1,6 +1,6 @@
 # GNM Miroir — prototype
 
-Tête 3D GNM (Google) animée en temps réel par la webcam (PC) ou la caméra
+Tête 3D GNM (Google), stylisée façon illustration (stylize.js : cheveux à banane, barbe, moustache, lunettes rondes, contour noir, aplats crème/bleu nuit sur fond orange), animée en temps réel par la webcam (PC) ou la caméra
 avant/arrière (téléphone). Tout tourne dans le navigateur, rien n'est envoyé à un serveur.
 
 - `index.html` / `app.js` : la page (three.js + MediaPipe Face Landmarker).

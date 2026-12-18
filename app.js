@@ -4,18 +4,19 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GNMHeadModel} from './GNMModel.js';
 import {FaceRetargeter, fitIdentity} from './FaceFit.js';
+import {stylizeModel, styleInk, styleIndex, toonMaterial, outlineMesh, Glasses, PALETTE} from './stylize.js';
 import {FaceTracker, openCamera, closeCamera, getVideoDevices, decodeImage} from './FaceTracking.js';
 
 const CDN = 'https://rawcdn.githack.com/xrblocks/assets-gnm/35ab2adcfd38ebc8741b89c8fa96b19e39076cf8';
 const ASSETS = new URLSearchParams(location.search).has('local') ? './assets-local' : CDN;
 
-const COLORS = ['#d9a183', '#f2eddc', '#c4726b', '#b44f48', '#f4f2ec', '#5d4630', '#100e0d'];
 const HEAD = 1, EYES = [2, 3], MAX_GAZE = 0.5;
 const BUDGET = {left_eye_region: 8, right_eye_region: 8, lower_face_region: 4, tongue: 0, pupils: 0};
 
 const $ = (id) => document.getElementById(id);
 const status = (t) => { $('status').textContent = t; };
 
+let glasses, style;
 let model, mesh, geometry, posAttr, renderer, scene, camera, controls;
 let tracker = null, trackerLoading = null, retargeter = null;
 let video = null, facing = 'user', deviceId = null, lastTime = -1, lastFrame = null;
@@ -26,7 +27,7 @@ async function boot() {
   model = await GNMHeadModel.load(`${ASSETS}/gnm_head_web.bin`, (p) => { bar.style.width = `${Math.round(p * 100)}%`; });
   build3D();
   $('loading').remove();
-  window.gnm = {model};
+  window.gnm = {model, camera, controls};
   status('Prêt. Démarre la caméra.');
 }
 
@@ -36,33 +37,29 @@ function build3D() {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   scene = new THREE.Scene();
-  scene.background = new THREE.Color('#101114');
+  scene.background = new THREE.Color(PALETTE.bg);
   camera = new THREE.PerspectiveCamera(30, 1, 0.01, 10);
 
-  scene.add(new THREE.HemisphereLight(0xfff4ea, 0x202028, 1.1));
-  const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(0.7, 0.8, 0.9); scene.add(key);
-  const fill = new THREE.DirectionalLight(0xbfd4ff, 0.7); fill.position.set(-1.1, -0.1, 0.4); scene.add(fill);
-  const rim = new THREE.DirectionalLight(0xffd2b8, 1.2); rim.position.set(-0.2, 0.4, -1.4); scene.add(rim);
+  // Éclairage doux : l'ombrage toon ne garde que deux tons.
+  scene.add(new THREE.AmbientLight(0xffffff, 1.25));
+  const key = new THREE.DirectionalLight(0xffffff, 2.0); key.position.set(-0.9, 0.6, 0.8); scene.add(key);
 
+  style = stylizeModel(model);
   geometry = new THREE.BufferGeometry();
   posAttr = new THREE.BufferAttribute(new Float32Array(model.numRenderVertices * 3), 3);
   posAttr.setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('position', posAttr);
-  const pal = COLORS.map((c) => new THREE.Color(c));
-  const col = new Float32Array(model.numRenderVertices * 3);
-  for (let v = 0; v < model.numRenderVertices; v++) {
-    const c = pal[model.materialId[v]] ?? pal[0];
-    col.set([c.r, c.g, c.b], v * 3);
-  }
-  geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  geometry.setIndex(new THREE.BufferAttribute(Uint16Array.from(model.triangles), 1));
-  mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.58, metalness: 0.02}));
+  geometry.setAttribute('ink', new THREE.BufferAttribute(styleInk(model, style.ink), 1));
+  geometry.setIndex(new THREE.BufferAttribute(styleIndex(model), 1));
+  mesh = new THREE.Mesh(geometry, toonMaterial());
   mesh.frustumCulled = false;
-  scene.add(mesh);
+  scene.add(mesh, outlineMesh(geometry));
+  glasses = new Glasses();
+  scene.add(glasses.group);
   refresh();
 
-  geometry.computeBoundingSphere();
-  const {center, radius} = geometry.boundingSphere;
+  // Cadrage sur la tête (le maillage contient aussi le cou, coupé à l'affichage).
+  const center = new THREE.Vector3(0, 0.29, 0.03), radius = 0.13;
   controls = new OrbitControls(camera, canvas);
   controls.target.copy(center);
   controls.enableDamping = true;
@@ -90,6 +87,7 @@ function refresh() {
   model.computeVertices(posAttr.array);
   posAttr.needsUpdate = true;
   geometry.computeVertexNormals();
+  glasses?.update(posAttr.array);
 }
 
 function loop() {
