@@ -1,12 +1,16 @@
-// avatar2d.js — l'illustration (tracée en SVG) animée par le suivi du visage.
-// Pose de la tête, clignements, sourcils, bouche, sourire et regard viennent des
-// 478 points et des 52 « blendshapes » de MediaPipe.
-import {PARTS, CENTERS} from './avatar-paths.js';
-
-export const COLORS = {bg: '#ffa227', ink: '#14232f', cream: '#ffe4bc'};
+// avatar2d.js — ta tête (head.png, pupilles et bouche effacées, comme sur le
+// portfolio) animée par le suivi du visage. Yeux et bouche sont redessinés en
+// SVG avec les mêmes formes que le shader du portfolio (src/scripts/head.js) :
+// pupilles qui regardent, trait de paupière fermée, lèvre effilée, sourire en
+// coin, bouche « o ». Rien n'est découpé dans le dessin : pas de raccords.
+export const COLORS = {bg: '#ffa227', ink: '#14232f'};
 const NS = 'http://www.w3.org/2000/svg';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const smooth01 = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+const sstep = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+
+// Coordonnées de l'image d'origine 1024×1024 (head.png en est un recadrage).
+const EYES = [{c: [315.1, 495.7], r: [22, 29.5]}, {c: [507.6, 497.6], r: [23, 30.5]}];
+const CROP = {x: 133, y: 133, size: 757};
 
 export class Avatar2D {
   constructor(host) {
@@ -15,38 +19,31 @@ export class Avatar2D {
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', 'Avatar dessiné animé');
     svg.innerHTML = `
-      <g id="av-head">
-        <path d="${PARTS.sil}" fill="${COLORS.cream}" fill-rule="evenodd"/>
-        <ellipse id="av-mouth" cx="402" cy="688" rx="48" ry="0" fill="${COLORS.ink}"/>
-        <path d="${PARTS.ink}" fill="${COLORS.ink}" fill-rule="evenodd"/>
-        <g fill="${COLORS.ink}">
-          <path id="av-eyeL" d="${PARTS.eyeL}"/>
-          <path id="av-eyeR" d="${PARTS.eyeR}"/>
-          <path id="av-browL" d="${PARTS.browL}"/>
-          <path id="av-browR" d="${PARTS.browR}"/>
-          <path id="av-lip" d="${PARTS.lip}"/>
-          <path id="av-patch" d="${PARTS.patch}"/>
-          <path id="av-must" d="${PARTS.must}"/>
-        </g>
+      <g id="av-head" fill="${COLORS.ink}" stroke="${COLORS.ink}">
+        <image href="./head.png" x="${CROP.x}" y="${CROP.y}" width="${CROP.size}" height="${CROP.size}"/>
+        <ellipse id="av-pL" stroke="none"/><ellipse id="av-pR" stroke="none"/>
+        <path id="av-lL" fill="none" stroke-width="13" stroke-linecap="round"/>
+        <path id="av-lR" fill="none" stroke-width="13" stroke-linecap="round"/>
+        <path id="av-lip" stroke="none"/>
+        <ellipse id="av-o" stroke="none"/>
       </g>`;
     host.appendChild(svg);
     this.svg = svg;
-    this.el = Object.fromEntries(['head', 'mouth', 'eyeL', 'eyeR', 'browL', 'browR', 'lip', 'patch', 'must']
-      .map((k) => [k, svg.querySelector(`#av-${k}`)]));
-    // État lissé.
-    this.s = {roll: 0, yaw: 0, pitch: 0, blinkL: 0, blinkR: 0, browL: 0, browR: 0, jaw: 0, smile: 0, gx: 0, gy: 0};
+    this.el = Object.fromEntries(['head', 'pL', 'pR', 'lL', 'lR', 'lip', 'o'].map((k) => [k, svg.querySelector(`#av-${k}`)]));
+    this.s = {roll: 0, yaw: 0, pitch: 0, openL: 1, openR: 1, mouthO: 0, smirk: 0, smile: 0, gx: 0, gy: 0};
     this.pitchBase = null;
     this.live = false;
-    this._idleBlink = 0;
+    this._blink = 0;
     this._nextBlink = 2000;
+    this._draw();
   }
 
   /** Recalibre la position neutre (tête droite) sur l'image courante. */
   calibrate() { this.pitchBase = null; }
+  stop() { this.live = false; }
 
   /**
-   * Met à jour l'avatar depuis une image analysée.
-   * @param {?Object} frame Résultat de FaceTracker (null = pas de visage).
+   * @param {?Object} frame Résultat de FaceTracker.
    * @param {boolean} mirror Affichage miroir (caméra avant).
    * @param {boolean} symEyes Égaliser l'ouverture des yeux (sauf clin d'œil).
    */
@@ -66,75 +63,78 @@ export class Avatar2D {
     const pitch = clamp((pr - this.pitchBase) * 4, -1, 1);
 
     const b = frame.blendshapes ?? new Map(), g = (k) => b.get(k) ?? 0;
-    // Gauche/droite côté écran : en miroir, l'œil gauche du sujet est à gauche.
+    // Œil gauche à l'écran = œil gauche du sujet en miroir, son œil droit sinon.
     const [Ls, Rs] = mirror ? ['Left', 'Right'] : ['Right', 'Left'];
     let blinkL = g('eyeBlink' + Ls), blinkR = g('eyeBlink' + Rs);
     if (symEyes) {
-      const k = 1 - smooth01(0.15, 0.4, Math.abs(blinkL - blinkR)); // pas de lissage pendant un clin d'œil
+      const k = 1 - sstep(0.15, 0.4, Math.abs(blinkL - blinkR)); // un vrai clin d'œil passe
       const m = (blinkL + blinkR) / 2;
       blinkL += (m - blinkL) * k; blinkR += (m - blinkR) * k;
     }
-    const browUp = g('browInnerUp');
-    const browL = browUp * 0.6 + g('browOuterUp' + Ls) * 0.6 - g('browDown' + Ls) * 0.8;
-    const browR = browUp * 0.6 + g('browOuterUp' + Rs) * 0.6 - g('browDown' + Rs) * 0.8;
-    const jaw = clamp(g('jawOpen') * 1.4, 0, 1);
-    const smile = (g('mouthSmileLeft') + g('mouthSmileRight')) / 2;
-    const gaze = frame.gaze ? {x: (frame.gaze.left.x + frame.gaze.right.x) / 2 * sx, y: (frame.gaze.left.y + frame.gaze.right.y) / 2} : {x: 0, y: 0};
-
-    this._ease({roll, yaw, pitch, blinkL, blinkR, browL, browR, jaw, smile, gx: clamp(gaze.x, -1, 1), gy: clamp(gaze.y, -1, 1)});
+    const openL = 1 - sstep(0.25, 0.65, blinkL), openR = 1 - sstep(0.25, 0.65, blinkR);
+    const mouthO = sstep(0.08, 0.6, g('jawOpen'));
+    const smL = g('mouthSmile' + Ls), smR = g('mouthSmile' + Rs);
+    const smirk = clamp((smR - smL) * 1.5, -1, 1);   // sourire en coin (côté qui monte)
+    const smile = clamp(Math.min(smL, smR) * 1.4, 0, 1);
+    const gx = frame.gaze ? clamp((frame.gaze.left.x + frame.gaze.right.x) / 2, -1, 1) * sx : 0;
+    const gy = frame.gaze ? clamp((frame.gaze.left.y + frame.gaze.right.y) / 2, -1, 1) : 0;
+    this._ease({roll, yaw, pitch, openL, openR, mouthO, smirk, smile, gx, gy});
     this._draw();
   }
 
   _ease(t) {
-    const s = this.s;
     for (const k in t) {
-      // Clignements rapides, le reste plus doux.
-      const a = k.startsWith('blink') ? 0.7 : k === 'gx' || k === 'gy' ? 0.3 : 0.45;
-      s[k] += (t[k] - s[k]) * a;
+      const a = k.startsWith('open') ? 0.75 : k === 'gx' || k === 'gy' ? 0.3 : 0.45;
+      this.s[k] += (t[k] - this.s[k]) * a;
     }
   }
 
-  /** Animation au repos (pas de caméra) : respiration légère et clignements. */
+  /** Au repos (sans caméra) : légère respiration, clignements, regard qui flâne. */
   idle(dtMs) {
     if (this.live) return;
-    const t = performance.now() / 1000, s = this.s;
+    const t = performance.now() / 1000;
     this._nextBlink -= dtMs;
-    if (this._nextBlink <= 0) { this._idleBlink = 1; this._nextBlink = 2500 + Math.random() * 3000; }
-    this._idleBlink = Math.max(0, this._idleBlink - dtMs / 160);
-    const bl = Math.sin(this._idleBlink * Math.PI);
-    Object.assign(s, {roll: Math.sin(t * 0.7) * 0.03, yaw: Math.sin(t * 0.45) * 0.12, pitch: Math.sin(t * 0.9) * 0.05,
-      blinkL: bl, blinkR: bl, browL: 0, browR: 0, jaw: 0, smile: 0, gx: Math.sin(t * 0.45) * 0.2, gy: 0});
+    if (this._nextBlink <= 0) { this._blink = 1; this._nextBlink = 2500 + Math.random() * 3000; }
+    this._blink = Math.max(0, this._blink - dtMs / 180);
+    const open = 1 - Math.sin(this._blink * Math.PI);
+    Object.assign(this.s, {roll: Math.sin(t * 0.7) * 0.03, yaw: Math.sin(t * 0.45) * 0.12, pitch: Math.sin(t * 0.9) * 0.05,
+      openL: open, openR: open, mouthO: 0, smirk: 0, smile: 0, gx: Math.sin(t * 0.45) * 0.4, gy: 0});
     this._draw();
   }
 
-  stop() { this.live = false; }
-
   _draw() {
-    const s = this.s, e = this.el, C = CENTERS;
-    const deg = (r) => (r * 180) / Math.PI;
-    // Tête : bascule autour du cou, glisse un peu avec le lacet et le tangage.
+    const s = this.s, e = this.el, f = (v) => v.toFixed(1);
     e.head.setAttribute('transform',
-      `translate(${(s.yaw * 34).toFixed(1)} ${(s.pitch * 28).toFixed(1)}) rotate(${deg(s.roll).toFixed(2)} 500 800) ` +
+      `translate(${f(s.yaw * 34)} ${f(s.pitch * 28)}) rotate(${((s.roll * 180) / Math.PI).toFixed(2)} 500 800) ` +
       `translate(500 512) scale(${(1 - Math.abs(s.yaw) * 0.06).toFixed(3)} 1) translate(-500 -512)`);
-    // Yeux : écrasés verticalement pour cligner, décalés pour le regard.
-    const eye = (el, c, blink) => {
-      const sy = Math.max(0.1, 1 - clamp(blink, 0, 1) * 1.05);
-      el.setAttribute('transform', `translate(${(s.gx * 9 + s.yaw * 6).toFixed(1)} ${(s.gy * 6).toFixed(1)}) ` +
-        `translate(${c[0]} ${c[1]}) scale(1 ${sy.toFixed(3)}) translate(${-c[0]} ${-c[1]})`);
-    };
-    eye(e.eyeL, C.eyeL, s.blinkL);
-    eye(e.eyeR, C.eyeR, s.blinkR);
-    const brow = (el, v, side) => el.setAttribute('transform',
-      `translate(0 ${(-clamp(v, -0.6, 1) * 24).toFixed(1)}) rotate(${(-side * clamp(v, -0.6, 1) * 4).toFixed(1)} ${C[side < 0 ? 'browL' : 'browR'].join(' ')})`);
-    brow(e.browL, s.browL, -1);
-    brow(e.browR, s.browR, 1);
-    // Bouche : ouverture sombre sous la moustache, lèvre et mouche descendent.
-    const drop = s.jaw * 42;
-    e.mouth.setAttribute('ry', (s.jaw * 30).toFixed(1));
-    e.mouth.setAttribute('cy', (690 + s.jaw * 12).toFixed(1));
-    e.mouth.setAttribute('rx', (46 + s.smile * 10).toFixed(1));
-    e.lip.setAttribute('transform', `translate(0 ${drop.toFixed(1)}) translate(${C.lip[0]} ${C.lip[1]}) scale(${(1 + s.smile * 0.25).toFixed(3)} 1) translate(${-C.lip[0]} ${-C.lip[1]})`);
-    e.patch.setAttribute('transform', `translate(0 ${(drop * 1.05).toFixed(1)})`);
-    e.must.setAttribute('transform', `translate(0 ${(-s.smile * 4).toFixed(1)}) translate(${C.must[0]} ${C.must[1]}) scale(${(1 + s.smile * 0.08).toFixed(3)} 1) translate(${-C.must[0]} ${-C.must[1]})`);
+
+    // Yeux : pupille ovale (écrasée en fermant) puis trait de paupière arqué.
+    const look = [s.gx * 7 + s.yaw * 5, s.gy * 6];
+    const lid = 0.4 + s.smile * 0.6; // paupière fermée en arc « heureux » quand on sourit
+    [[e.pL, e.lL, s.openL, EYES[0]], [e.pR, e.lR, s.openR, EYES[1]]].forEach(([pup, line, open, E]) => {
+      const o = Math.max(open, 0.03);
+      pup.setAttribute('cx', f(E.c[0] + look[0])); pup.setAttribute('cy', f(E.c[1] + look[1]));
+      pup.setAttribute('rx', f(E.r[0])); pup.setAttribute('ry', f(E.r[1] * o));
+      pup.setAttribute('opacity', sstep(0.12, 0.3, open).toFixed(2));
+      const hw = E.r[0] * 1.45, y0 = E.c[1] + E.r[1] * 0.15, peak = lid * E.r[1] * 0.6;
+      line.setAttribute('d', `M${f(E.c[0] - hw)} ${f(y0)} Q${f(E.c[0])} ${f(y0 - 2 * peak)} ${f(E.c[0] + hw)} ${f(y0)}`);
+      line.setAttribute('opacity', (1 - sstep(0.12, 0.3, open)).toFixed(2));
+    });
+
+    // Lèvre effilée (même profil que le shader), relevée d'un côté par le sourire en coin.
+    const m = s.mouthO, top = [], bot = [];
+    for (let i = 0; i <= 32; i++) {
+      const x = 345 + (117 * i) / 32, dx = (x - 403.5) / 58.5;
+      const off = -s.smirk * 13 * ((dx + 1) / 2) ** 2 + s.smirk * 3 * (1 - dx * dx) - s.smile * 8 * dx * dx;
+      const y = 688 + 2 * (dx + 1) + off;
+      const th = 6 + 14 * Math.sqrt(Math.max(0, 1 - ((x - 410) / 64) ** 2));
+      top.push(`${f(x)} ${f(y)}`); bot.unshift(`${f(x)} ${f(y + th)}`);
+    }
+    e.lip.setAttribute('d', `M${top.join('L')}L${bot.join('L')}Z`);
+    e.lip.setAttribute('opacity', (1 - sstep(0.02, 0.09, m)).toFixed(2));
+    // Bouche « o ».
+    e.o.setAttribute('cx', '400'); e.o.setAttribute('cy', f(699 + m * 6));
+    e.o.setAttribute('rx', f(9 + 16 * m)); e.o.setAttribute('ry', f(7 + 21 * m));
+    e.o.setAttribute('opacity', sstep(0.02, 0.09, m).toFixed(2));
   }
 }
