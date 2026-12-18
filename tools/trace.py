@@ -17,15 +17,31 @@ def comp_in(x0,y0,x1,y1):
     return np.isin(lab,ids)
 eyeL=comp_in(280,450,345,540); eyeR=comp_in(470,450,545,540)
 lip=comp_in(330,680,470,715); patch=comp_in(350,715,430,760)
-# anneaux : centres/rayons estimés depuis l'intérieur crème des verres
-ringL=(297,501); ringR=(505,501); RO=79
-def far(c): return (xx-c[0])**2+(yy-c[1])**2 > RO**2
-browL=ink&(xx>=272)&(xx<=365)&(yy>=380)&(yy<=440)&far(ringL)
-browR=ink&(xx>=436)&(xx<=600)&(yy>=378)&(yy<=446)&far(ringR)
+# Montures : anneaux mesurés sur l'image (centre, rayon intérieur, rayon extérieur).
+RINGS=[((293,503),62,78),((505,503),66,83)]
+def annulus(c,ri,ro,m=0.8):
+    d=np.sqrt((xx-c[0])**2+(yy-c[1])**2); return (d>ri-m)&(d<ro+m)
+def inside(c,ri): return (xx-c[0])**2+(yy-c[1])**2 < (ri-1)**2
+rings=annulus(*RINGS[0])|annulus(*RINGS[1])
+lens=inside(RINGS[0][0],RINGS[0][1])|inside(RINGS[1][0],RINGS[1][1])
+# Contour gauche du visage : bande interpolée entre deux rangées hors sourcil.
+def first_run(y,x0=200,x1=300):
+    row=ink[y,x0:x1]; i=np.argmax(row); j=i
+    while j<len(row) and row[j]: j+=1
+    return x0+i, x0+j-1
+(a0,a1),(b0,b1)=first_run(372),first_run(452)
+t=(yy-372)/(452-372); edge=(xx>=a0+(b0-a0)*t-2)&(xx<=a1+(b1-a1)*t+1.5)
+browL=ink&(xx>=240)&(xx<=370)&(yy>=378)&(yy<=446)&~rings&~lens&~edge
+browR=ink&(xx>=430)&(xx<=605)&(yy>=376)&(yy<=450)&~rings&~lens
 must=ink&(xx>=292)&(xx<=540)&(yy>=611)&(yy<=700)&~lip
 feats=dict(eyeL=eyeL,eyeR=eyeR,browL=browL,browR=browR,must=must,lip=lip,patch=patch)
 base_ink=ink.copy()
 for m in feats.values(): base_ink&=~m
+# Recouvrement : chaque pièce mobile déborde de 2 px sur l'encre fixe voisine,
+# pour éviter un liseré clair aux jonctions (nez/moustache, sourcil/monture).
+k=cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(5,5))
+for key in ('browL','browR','must'):
+    feats[key]=cv2.dilate(feats[key].astype(np.uint8),k).astype(bool)&ink
 sil=~bg
 prev=np.zeros((H,W,3),np.uint8); prev[:]=(39,162,255)
 prev[sil]=(188,228,255); prev[base_ink]=(47,35,20)

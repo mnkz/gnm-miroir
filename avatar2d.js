@@ -135,6 +135,6 @@ export class Avatar2D {
     e.mouth.setAttribute('rx', (46 + s.smile * 10).toFixed(1));
     e.lip.setAttribute('transform', `translate(0 ${drop.toFixed(1)}) translate(${C.lip[0]} ${C.lip[1]}) scale(${(1 + s.smile * 0.25).toFixed(3)} 1) translate(${-C.lip[0]} ${-C.lip[1]})`);
     e.patch.setAttribute('transform', `translate(0 ${(drop * 1.05).toFixed(1)})`);
-    e.must.setAttribute('transform', `translate(0 ${(s.jaw * 4 - s.smile * 5).toFixed(1)}) translate(${C.must[0]} ${C.must[1]}) scale(${(1 + s.smile * 0.08).toFixed(3)} 1) translate(${-C.must[0]} ${-C.must[1]})`);
+    e.must.setAttribute('transform', `translate(0 ${(-s.smile * 4).toFixed(1)}) translate(${C.must[0]} ${C.must[1]}) scale(${(1 + s.smile * 0.08).toFixed(3)} 1) translate(${-C.must[0]} ${-C.must[1]})`);
   }
 }
