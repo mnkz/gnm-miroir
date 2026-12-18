@@ -4,7 +4,7 @@ Tête 3D GNM (Google), stylisée façon illustration (stylize.js : cheveux à ba
 avant/arrière (téléphone). Tout tourne dans le navigateur, rien n'est envoyé à un serveur.
 
 - `index.html` / `app.js` : la page (three.js + MediaPipe Face Landmarker).
-- `avatar2d.js` + `head.png` : l'avatar 2D (tête du portfolio, pupilles/bouche effacées et redessinées en SVG).
+- `avatar2d.js` + `head.png` : l'avatar 2D (tête du portfolio ; pupilles, bouche, barbichette et sourcils effacés et redessinés en SVG). `tools/build_head.py kz-head.png head-portfolio.png head.png parts.json` regénère l'image et les tracés.
 - `GNMModel.js`, `FaceFit.js`, `FaceCorrespondence.js`, `FaceTracking.js` :
   repris tels quels de github.com/google/xrblocks (samples/avatar_lab/gnm), Apache-2.0
   (voir LICENSE-xrblocks).
