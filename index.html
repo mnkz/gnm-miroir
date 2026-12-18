@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GNM Miroir · prototype</title>
+<meta name="description" content="Prototype : tête 3D GNM (Google) animée par la webcam ou la caméra du téléphone, via MediaPipe Face Landmarker.">
+<meta name="theme-color" content="#101114">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;600&display=swap" rel="stylesheet">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+    "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.34/vision_bundle.mjs"
+  }
+}
+</script>
+<style>
+:root{--bg:#101114;--ink:#f1efe9;--dim:#9a9aa3;--accent:#ff6b4a;--panel:#1b1c21}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 "Inter Tight",system-ui,sans-serif;overflow:hidden;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#app{position:relative;height:100%;display:flex;flex-direction:column}
+#stage{position:relative;flex:1}
+#three{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+header{position:absolute;top:12px;left:16px;right:16px;display:flex;justify-content:space-between;align-items:baseline;gap:12px;pointer-events:none}
+h1{margin:0;font-size:22px;font-weight:600;letter-spacing:-.01em}
+#status{color:var(--dim);font-size:13px;text-align:right;max-width:60%}
+#preview{position:absolute;right:16px;bottom:16px;width:min(32vw,260px);aspect-ratio:4/3;object-fit:cover;border-radius:12px;background:#000;border:1px solid #2c2d33;display:none}
+#preview.on{display:block}
+@media (max-aspect-ratio:3/4){#preview{width:34vw;aspect-ratio:3/4}}
+nav{display:flex;flex-wrap:wrap;gap:8px;padding:12px 16px 16px;background:var(--panel);border-top:1px solid #2a2b31;justify-content:center}
+button,label.btn{font:inherit;font-weight:600;min-height:44px;padding:0 16px;border-radius:22px;border:1px solid #3a3b42;background:#26272d;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+button.primary{background:var(--accent);border-color:var(--accent);color:#16110f}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,label.btn:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+#loading{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:12px;background:var(--bg);z-index:5}
+#loading .bar{width:min(70vw,320px);height:6px;background:#2a2b31;border-radius:3px;overflow:hidden}
+#loading .bar div{height:100%;width:0;background:var(--accent);transition:width .2s}
+#loading p{margin:0;color:var(--dim)}
+@media(max-width:600px){#hint{display:none}nav{gap:6px;padding:10px}button,label.btn{font-size:14px;padding:0 12px}h1{font-size:18px}#status{font-size:12px}}
+#hint{position:absolute;left:16px;bottom:16px;color:var(--dim);font-size:12px;max-width:50%}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="three"></canvas>
+    <header><h1>GNM Miroir</h1><div id="status">Prototype · modèle de tête 3D GNM (Google)</div></header>
+    <canvas id="preview"></canvas>
+    <div id="hint">Glisser pour tourner · pincer / molette pour zoomer</div>
+    <div id="loading"><strong>Chargement du modèle GNM</strong><div class="bar"><div></div></div><p>≈ 38 Mo, une seule fois</p></div>
+  </div>
+  <nav>
+    <button id="cam" class="primary">Démarrer la caméra</button>
+    <button id="flip" disabled>Changer de caméra</button>
+    <button id="fit" disabled>Capturer mon visage</button>
+    <label class="btn" for="photo">Photo…<input type="file" id="photo" accept="image/*"></label>
+    <button id="reset">Réinitialiser</button>
+  </nav>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
