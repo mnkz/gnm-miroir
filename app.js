@@ -4,31 +4,35 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GNMHeadModel} from './GNMModel.js';
 import {FaceRetargeter, fitIdentity} from './FaceFit.js';
-import {stylizeModel, styleInk, styleIndex, toonMaterial, outlineMesh, Glasses, PALETTE} from './stylize.js';
+import {Avatar2D} from './avatar2d.js';
 import {FaceTracker, openCamera, closeCamera, getVideoDevices, decodeImage} from './FaceTracking.js';
 
 const CDN = 'https://rawcdn.githack.com/xrblocks/assets-gnm/35ab2adcfd38ebc8741b89c8fa96b19e39076cf8';
 const ASSETS = new URLSearchParams(location.search).has('local') ? './assets-local' : CDN;
 
+const COLORS = ['#d9a183', '#f2eddc', '#c4726b', '#b44f48', '#f4f2ec', '#5d4630', '#100e0d'];
 const HEAD = 1, EYES = [2, 3], MAX_GAZE = 0.5;
 const BUDGET = {left_eye_region: 8, right_eye_region: 8, lower_face_region: 4, tongue: 0, pupils: 0};
 
 const $ = (id) => document.getElementById(id);
 const status = (t) => { $('status').textContent = t; };
 
-let glasses, style;
 let model, mesh, geometry, posAttr, renderer, scene, camera, controls;
 let tracker = null, trackerLoading = null, retargeter = null;
 let video = null, facing = 'user', deviceId = null, lastTime = -1, lastFrame = null;
 const gazeS = {x: 0, y: 0};
+let view = '2d', avatar = null, lastLoop = performance.now();
 
 async function boot() {
+  avatar = new Avatar2D($('avatar'));
+  const idleLoop = () => { if (!renderer) { avatar.idle(16); requestAnimationFrame(idleLoop); } };
+  idleLoop();
   const bar = document.querySelector('#loading .bar div');
   model = await GNMHeadModel.load(`${ASSETS}/gnm_head_web.bin`, (p) => { bar.style.width = `${Math.round(p * 100)}%`; });
   build3D();
   $('loading').remove();
-  window.gnm = {model, camera, controls};
-  status('Prêt. Démarre la caméra.');
+  window.gnm = {model, camera, controls, avatar};
+  if (!video) status('Prêt. Démarre la caméra.');
 }
 
 function build3D() {
@@ -37,29 +41,33 @@ function build3D() {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(PALETTE.bg);
+  scene.background = new THREE.Color('#ffa227');
   camera = new THREE.PerspectiveCamera(30, 1, 0.01, 10);
 
-  // Éclairage doux : l'ombrage toon ne garde que deux tons.
-  scene.add(new THREE.AmbientLight(0xffffff, 1.25));
-  const key = new THREE.DirectionalLight(0xffffff, 2.0); key.position.set(-0.9, 0.6, 0.8); scene.add(key);
+  scene.add(new THREE.HemisphereLight(0xfff4ea, 0x202028, 1.1));
+  const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(0.7, 0.8, 0.9); scene.add(key);
+  const fill = new THREE.DirectionalLight(0xbfd4ff, 0.7); fill.position.set(-1.1, -0.1, 0.4); scene.add(fill);
+  const rim = new THREE.DirectionalLight(0xffd2b8, 1.2); rim.position.set(-0.2, 0.4, -1.4); scene.add(rim);
 
-  style = stylizeModel(model);
   geometry = new THREE.BufferGeometry();
   posAttr = new THREE.BufferAttribute(new Float32Array(model.numRenderVertices * 3), 3);
   posAttr.setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('position', posAttr);
-  geometry.setAttribute('ink', new THREE.BufferAttribute(styleInk(model, style.ink), 1));
-  geometry.setIndex(new THREE.BufferAttribute(styleIndex(model), 1));
-  mesh = new THREE.Mesh(geometry, toonMaterial());
+  const pal = COLORS.map((c) => new THREE.Color(c));
+  const col = new Float32Array(model.numRenderVertices * 3);
+  for (let v = 0; v < model.numRenderVertices; v++) {
+    const c = pal[model.materialId[v]] ?? pal[0];
+    col.set([c.r, c.g, c.b], v * 3);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geometry.setIndex(new THREE.BufferAttribute(Uint16Array.from(model.triangles), 1));
+  mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.58, metalness: 0.02}));
   mesh.frustumCulled = false;
-  scene.add(mesh, outlineMesh(geometry));
-  glasses = new Glasses();
-  scene.add(glasses.group);
+  scene.add(mesh);
   refresh();
 
-  // Cadrage sur la tête (le maillage contient aussi le cou, coupé à l'affichage).
-  const center = new THREE.Vector3(0, 0.29, 0.03), radius = 0.13;
+  geometry.computeBoundingSphere();
+  const {center, radius} = geometry.boundingSphere;
   controls = new OrbitControls(camera, canvas);
   controls.target.copy(center);
   controls.enableDamping = true;
@@ -70,6 +78,7 @@ function build3D() {
 
   const resize = () => {
     const r = canvas.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return; // vue masquée
     renderer.setSize(r.width, r.height, false);
     camera.aspect = r.width / Math.max(1, r.height);
     camera.updateProjectionMatrix();
@@ -87,11 +96,14 @@ function refresh() {
   model.computeVertices(posAttr.array);
   posAttr.needsUpdate = true;
   geometry.computeVertexNormals();
-  glasses?.update(posAttr.array);
 }
 
 function loop() {
+  const now = performance.now();
   tick();
+  avatar.idle(now - lastLoop);
+  lastLoop = now;
+  if (view !== '3d') return; // la vue 3D ne calcule et n'affiche rien quand elle est masquée
   if (model.dirty) refresh();
   controls.update();
   renderer.render(scene, camera);
@@ -168,7 +180,7 @@ async function startCamera(opts = {}) {
   deviceId = s.deviceId ?? null;
   if (s.facingMode) facing = s.facingMode;
   await tracker.beginVideo();
-  rt().reset();
+  if (model) rt().reset();
   lastTime = -1;
   $('preview').classList.add('on');
   $('cam').textContent = 'Arrêter la caméra';
@@ -184,6 +196,7 @@ function stopCamera() {
   $('cam').textContent = 'Démarrer la caméra';
   $('fit').disabled = $('flip').disabled = true;
   model.resetPose();
+  avatar.stop();
   status('Caméra arrêtée.');
 }
 
@@ -208,7 +221,8 @@ function tick() {
   try { frame = tracker.detectVideo(video, performance.now()); } catch (e) { console.warn(e); return; }
   if (frame) {
     lastFrame = window.gnm.lastFrame = frame;
-    apply(rt().solve(symmetrizeEyes(frame.landmarks, frame.aspect, frame.blendshapes), frame.aspect), frame);
+    avatar.track(frame, facing !== 'environment', symEyes);
+    if (view === '3d' && model) apply(rt().solve(symmetrizeEyes(frame.landmarks, frame.aspect, frame.blendshapes), frame.aspect), frame);
   }
   drawPreview(video, video.videoWidth, video.videoHeight, frame, facing !== 'environment');
 }
@@ -231,6 +245,7 @@ function setIdentity(id) {
 }
 
 function fitFromFrame(frame, label) {
+  if (!model) { status('Avatar recalé. (Modèle 3D encore en chargement.)'); return; }
   const fit = fitIdentity(model, symmetrizeEyes(frame.landmarks, frame.aspect, null, true), frame.aspect);
   setIdentity(fit.identity);
   status(`${label} : écart ${fit.rmsBefore.toFixed(1)} → ${fit.rmsAfter.toFixed(1)} mm sur ${fit.points} points.`);
@@ -260,6 +275,9 @@ async function fitPhoto(file) {
   drawPreview(bmp, bmp.width, bmp.height, frame, false);
   if (!frame) { status('Aucun visage trouvé sur la photo.'); return; }
   fitFromFrame(frame, 'Photo');
+  avatar.calibrate();
+  avatar.track(frame, false, symEyes);
+  if (!model) return;
   rt().reset();
   apply(rt().solve(symmetrizeEyes(frame.landmarks, frame.aspect, frame.blendshapes), frame.aspect), frame);
 }
@@ -278,6 +296,7 @@ $('cam').addEventListener('click', guard(() => (video ? stopCamera() : startCame
 $('flip').addEventListener('click', guard(flipCamera));
 $('fit').addEventListener('click', guard(() => {
   if (!lastFrame) throw new Error('aucun visage détecté pour l’instant');
+  avatar.calibrate();
   fitFromFrame(lastFrame, 'Visage capturé');
 }));
 $('photo').addEventListener('change', guard(async (e) => { const f = e.target.files[0]; if (f) await fitPhoto(f); e.target.value = ''; }));
@@ -287,7 +306,15 @@ $('sym').addEventListener('click', () => {
   $('sym').setAttribute('aria-pressed', String(symEyes));
   status(symEyes ? 'Ouverture des yeux égalisée (clins d’œil conservés). Recapture ton visage pour l’appliquer à la forme.' : 'Yeux réels, sans égalisation.');
 });
+$('view').addEventListener('click', () => {
+  view = view === '2d' ? '3d' : '2d';
+  document.body.dataset.view = view;
+  $('view').textContent = view === '2d' ? 'Vue 3D GNM' : 'Vue avatar';
+  if (view === '3d' && lastFrame) refresh();
+});
 $('reset').addEventListener('click', () => {
+  avatar.calibrate();
+  if (!model) return;
   setIdentity(new Float32Array(model.identityDim));
   model.resetExpression(); model.resetPose();
   status('Visage remis au modèle neutre.');
