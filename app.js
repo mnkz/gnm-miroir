@@ -99,6 +99,55 @@ function loop() {
   renderer.render(scene, camera);
 }
 
+
+// ------------------------------------------------------ yeux symétriques --
+// Égalise l'ouverture des deux yeux (sur les points MediaPipe, avant le calcul)
+// tant que les deux yeux font à peu près la même chose. Un clin d'œil (grosse
+// différence de clignement) désactive l'égalisation : il passe tel quel.
+const EYE_RINGS = [
+  {a: 33, b: 133, inner: [246, 161, 160, 159, 158, 157, 173, 7, 163, 144, 145, 153, 154, 155],
+    outer: [247, 30, 29, 27, 28, 56, 190, 25, 110, 24, 23, 22, 26, 112], blink: 'eyeBlinkRight'},
+  {a: 263, b: 362, inner: [466, 388, 387, 386, 385, 384, 398, 249, 390, 373, 374, 380, 381, 382],
+    outer: [467, 260, 259, 257, 258, 286, 414, 255, 339, 254, 253, 252, 256, 341], blink: 'eyeBlinkLeft'},
+];
+let symEyes = true;
+const smooth01 = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+
+function eyeFrame(L, eye, aspect) {
+  const A = L[eye.a], B = L[eye.b];
+  const ax = A.x * aspect, bx = B.x * aspect;
+  const w = Math.hypot(bx - ax, B.y - A.y) || 1e-6;
+  const u = [(bx - ax) / w, (B.y - A.y) / w], n = [-u[1], u[0]];
+  const m = [(ax + bx) / 2, (A.y + B.y) / 2];
+  let open = 0;
+  for (const i of eye.inner) open += Math.abs((L[i].x * aspect - m[0]) * n[0] + (L[i].y - m[1]) * n[1]);
+  return {u, n, m, ratio: open / eye.inner.length / w};
+}
+
+function symmetrizeEyes(landmarks, aspect, blendshapes, force = false) {
+  if (!symEyes) return landmarks;
+  const L = landmarks.slice();
+  const f = EYE_RINGS.map((e) => eyeFrame(L, e, aspect));
+  const bl = EYE_RINGS.map((e) => blendshapes?.get?.(e.blink) ?? 0);
+  // 1 = égaliser, 0 = laisser (clin d'œil franc).
+  const w = force ? 1 : 1 - smooth01(0.15, 0.4, Math.abs(bl[0] - bl[1]));
+  if (w <= 0) return landmarks;
+  const target = (f[0].ratio + f[1].ratio) / 2;
+  EYE_RINGS.forEach((eye, k) => {
+    const {u, n, m, ratio} = f[k];
+    const s = 1 + (target / Math.max(ratio, 1e-6) - 1) * w;
+    const move = (i, g) => {
+      const p = L[i], dx = p.x * aspect - m[0], dy = p.y - m[1];
+      const along = dx * u[0] + dy * u[1], across = (dx * n[0] + dy * n[1]) * g;
+      L[i] = {...p, x: (m[0] + along * u[0] + across * n[0]) / aspect, y: m[1] + along * u[1] + across * n[1]};
+    };
+    for (const i of eye.inner) move(i, s);
+    for (const i of eye.outer) move(i, 1 + (s - 1) * 0.5);
+  });
+  return L;
+}
+window.__symmetrizeEyes = symmetrizeEyes;
+
 // ---------------------------------------------------------------- tracking --
 
 async function ensureTracker() {
@@ -160,8 +209,8 @@ function tick() {
   let frame = null;
   try { frame = tracker.detectVideo(video, performance.now()); } catch (e) { console.warn(e); return; }
   if (frame) {
-    lastFrame = frame;
-    apply(rt().solve(frame.landmarks, frame.aspect), frame);
+    lastFrame = window.gnm.lastFrame = frame;
+    apply(rt().solve(symmetrizeEyes(frame.landmarks, frame.aspect, frame.blendshapes), frame.aspect), frame);
   }
   drawPreview(video, video.videoWidth, video.videoHeight, frame, facing !== 'environment');
 }
@@ -184,7 +233,7 @@ function setIdentity(id) {
 }
 
 function fitFromFrame(frame, label) {
-  const fit = fitIdentity(model, frame.landmarks, frame.aspect);
+  const fit = fitIdentity(model, symmetrizeEyes(frame.landmarks, frame.aspect, null, true), frame.aspect);
   setIdentity(fit.identity);
   status(`${label} : écart ${fit.rmsBefore.toFixed(1)} → ${fit.rmsAfter.toFixed(1)} mm sur ${fit.points} points.`);
 }
@@ -214,7 +263,7 @@ async function fitPhoto(file) {
   if (!frame) { status('Aucun visage trouvé sur la photo.'); return; }
   fitFromFrame(frame, 'Photo');
   rt().reset();
-  apply(rt().solve(frame.landmarks, frame.aspect), frame);
+  apply(rt().solve(symmetrizeEyes(frame.landmarks, frame.aspect, frame.blendshapes), frame.aspect), frame);
 }
 
 // --------------------------------------------------------------------- UI --
@@ -234,6 +283,12 @@ $('fit').addEventListener('click', guard(() => {
   fitFromFrame(lastFrame, 'Visage capturé');
 }));
 $('photo').addEventListener('change', guard(async (e) => { const f = e.target.files[0]; if (f) await fitPhoto(f); e.target.value = ''; }));
+$('sym').addEventListener('click', () => {
+  symEyes = !symEyes;
+  $('sym').textContent = symEyes ? 'Yeux : égalisés' : 'Yeux : réels';
+  $('sym').setAttribute('aria-pressed', String(symEyes));
+  status(symEyes ? 'Ouverture des yeux égalisée (clins d’œil conservés). Recapture ton visage pour l’appliquer à la forme.' : 'Yeux réels, sans égalisation.');
+});
 $('reset').addEventListener('click', () => {
   setIdentity(new Float32Array(model.identityDim));
   model.resetExpression(); model.resetPose();
